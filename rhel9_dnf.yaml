@@ -1,0 +1,69 @@
+@'
+---
+# Post-deployment update playbook for RHEL 9.
+# Updates packages via dnf and optionally reboots if updates were installed.
+
+- name: Post-deployment update (RHEL 9)
+  hosts: all
+  become: true
+  gather_facts: true
+
+  vars:
+    # Set to true to apply only security errata (requires configured repos).
+    rhel_update_security_only: false
+
+    # If true, reboot hosts when updates were applied.
+    reboot_after_update: true
+
+    # Limit disruption in a fleet by updating one host at a time.
+    serial: 1
+
+    # Reboot wait (seconds).
+    reboot_timeout: 1800
+
+  pre_tasks:
+    - name: Ensure target is RHEL 9
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.os_family == "RedHat"
+          - ansible_facts.distribution == "RedHat"
+          - ansible_facts.distribution_major_version == "9"
+        fail_msg: "This playbook is intended for Red Hat Enterprise Linux 9 only."
+
+  tasks:
+    - name: Update all packages to latest (non-security)
+      ansible.builtin.dnf:
+        name: "*"
+        state: latest
+        update_cache: true
+      register: dnf_update
+      when: not (rhel_update_security_only | bool)
+
+    - name: Update packages to latest (security only)
+      ansible.builtin.dnf:
+        name: "*"
+        state: latest
+        update_cache: true
+        security: true
+      register: dnf_update
+      when: rhel_update_security_only | bool
+
+    - name: Show update summary
+      ansible.builtin.debug:
+        msg:
+          - "Packages changed: {{ dnf_update.changed | default(false) }}"
+          - "DNF results entries: {{ (dnf_update.results | default([])) | length }}"
+
+    - name: Reboot if updates were applied and reboot is enabled
+      ansible.builtin.reboot:
+        reboot_timeout: "{{ reboot_timeout }}"
+        # Simple command to validate the machine is responsive post-reboot.
+        test_command: "whoami"
+      when:
+        - reboot_after_update | bool
+        - dnf_update.changed | default(false)
+
+    - name: Clean dnf metadata/cache
+      ansible.builtin.command: dnf -y clean all
+      changed_when: false
+'@ | Set-Content -Encoding UTF8 -NoNewline rhel9_post_deploy_update.yml
